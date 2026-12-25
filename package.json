@@ -1,0 +1,1 @@
+{"name":"subnetscope","version":"0.1.0","description":"Bittensor subnet health dashboard + miner/validator incentive testing helper","main":"server.js","scripts":{"start":"node server.js","test":"node --test"},"license":"MIT"}

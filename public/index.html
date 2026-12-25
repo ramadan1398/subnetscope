@@ -1,0 +1,80 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SubnetScope — Bittensor subnet health + incentive testing</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#0b1020;color:#e8ecf8}
+header{padding:20px 24px;background:#121a33}h1{margin:0;font-size:26px}.sub{color:#9fb0d8}
+main{padding:20px 24px;max-width:1100px;margin:auto}
+.card{background:#151f3d;border:1px solid #26325c;border-radius:12px;padding:16px;margin:14px 0}
+input,button,textarea{background:#0b1020;color:#e8ecf8;border:1px solid #33427a;border-radius:8px;padding:8px}
+button{cursor:pointer;background:#2b4acb;border-color:#2b4acb}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;border-bottom:1px solid #26325c;text-align:left}
+.grade{font-weight:700}.A{color:#4ade80}.B{color:#a3e635}.C{color:#facc15}.D{color:#fb923c}.F{color:#f87171}
+.badge{background:#1d2a52;border-radius:20px;padding:2px 10px;font-size:12px}
+small{color:#9fb0d8}textarea{width:100%;height:90px;font-family:monospace}
+</style></head><body>
+<header><h1>🔭 SubnetScope</h1><div class="sub">Bittensor subnet health dashboard + miner/validator incentive testing helper · Track 2 Developer Tools</div>
+<div id="chain" class="sub">loading chain head…</div></header>
+<main>
+<section class="card"><h2>Live subnet health</h2>
+<p><small id="src">loading…</small></p>
+<input id="q" placeholder="Search subnet name or netuid…" size="32">
+<table><thead><tr><th>Netuid</th><th>Name</th><th>Health</th><th>Neurons</th><th>Tempo</th><th>Readiness</th><th>Status</th></tr></thead>
+<tbody id="rows"></tbody></table></section>
+
+<section class="card"><h2>Incentive mechanism simulator <span class="badge">simulated</span></h2>
+<p><small>Yuma-style teaching simulator: stake-weighted kappa consensus, clipped weights → miner incentive + validator dividends. Edit stakes/weights (rows = validators, columns = miners) and run.</small></p>
+<label>Validator stakes <input id="stakes" value="500,300,200" size="24"></label>
+<label>kappa <input id="kappa" value="0.5" size="5"></label>
+<textarea id="weights">0.6,0.3,0.1
+0.5,0.4,0.1
+0.1,0.2,0.7</textarea>
+<button id="run">Simulate</button><pre id="simout"></pre></section>
+
+<section class="card"><h2>Epoch &amp; deregistration risk</h2>
+<label>Tempo <input id="tempo" value="360" size="6"></label>
+<button id="epochbtn">Epoch countdown (live block)</button> <span id="epochout"></span>
+<p><label>Incentive rank <input id="rank" value="240" size="5"></label>
+<label>Participants <input id="parts" value="256" size="5"></label>
+<button id="riskbtn">Dereg risk</button> <span id="riskout"></span></p></section>
+</main>
+<script>
+let ALL=[];
+async function load(){
+  const c=await (await fetch('/api/chain')).json();
+  document.getElementById('chain').textContent=`⛓ finney finalized block ${c.block.toLocaleString()} · ${c.source}`;
+  const d=await (await fetch('/api/subnets')).json();
+  ALL=d.subnets;
+  document.getElementById('src').textContent=`${d.count} subnets · source: ${d.source}${d.generated_at?' · generated '+d.generated_at:''}`;
+  render('');
+}
+function render(q){
+  document.getElementById('rows').innerHTML=ALL
+    .filter(s=>!q||String(s.netuid)===q||(s.name||'').toLowerCase().includes(q.toLowerCase()))
+    .sort((a,b)=>b.health.total-a.health.total).slice(0,60)
+    .map(s=>`<tr><td>${s.netuid}</td><td>${s.name||''}<br><small>${(s.description||'').slice(0,70)}</small></td>
+    <td class="grade ${s.health.grade}">${s.health.total} ${s.health.grade}</td>
+    <td>${s.participant_count??'?'}</td><td>${s.tempo??'?'}</td><td>${s.integration_readiness??'?'}</td><td>${s.status||''}</td></tr>`).join('');
+}
+document.getElementById('q').oninput=e=>render(e.target.value.trim());
+document.getElementById('run').onclick=async()=>{
+  const stakes=document.getElementById('stakes').value.split(',').map(Number);
+  const weights=document.getElementById('weights').value.trim().split('\n').map(r=>r.split(',').map(Number));
+  const kappa=Number(document.getElementById('kappa').value);
+  const r=await (await fetch('/api/simulate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({stakes,weights,kappa})})).json();
+  document.getElementById('simout').textContent=
+    'consensus  '+r.consensus.map(x=>x.toFixed(3)).join('  ')+'\n'+
+    'incentive  '+r.incentive.map(x=>(x*100).toFixed(1)+'%').join('  ')+'\n'+
+    'dividends  '+r.dividends.map(x=>(x*100).toFixed(1)+'%').join('  ');
+};
+document.getElementById('epochbtn').onclick=async()=>{
+  const t=document.getElementById('tempo').value;
+  const r=await (await fetch('/api/epoch?tempo='+t)).json();
+  document.getElementById('epochout').textContent=`block ${r.block}: ${r.blocksUntilNext} blocks (~${Math.round(r.secondsUntilNext/60)} min) to next epoch`;
+};
+document.getElementById('riskbtn').onclick=async()=>{
+  const r=await (await fetch(`/api/dereg-risk?rank=${rank.value}&participants=${parts.value}`)).json();
+  document.getElementById('riskout').textContent=r.level+' — '+r.detail;
+};
+load();
+</script></body></html>
