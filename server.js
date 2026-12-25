@@ -4,7 +4,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { healthScore, simulateIncentive, epochInfo, deregRisk } = require('./lib/health');
+const { healthScore, simulateIncentive, epochInfo, deregRisk, alertCheck, toCsv, gradeSummary } = require('./lib/health');
 
 const PORT = process.env.PORT || 4173;
 const REGISTRY = 'https://api.metagraph.sh/api/v1/subnets?limit=200';
@@ -47,7 +47,30 @@ const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'applic
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
-    if (u.pathname === '/api/subnets') return json(res, 200, await subnets());
+    if (u.pathname === '/api/healthz') return json(res, 200, { ok: true, service: 'subnetscope' });
+    if (u.pathname === '/api/subnets') { const d = await subnets(); return json(res, 200, { ...d, summary: gradeSummary(d.subnets) }); }
+    if (u.pathname.startsWith('/api/subnet/')) {
+      const id = parseInt(u.pathname.split('/')[3], 10);
+      const d = await subnets(); const s = d.subnets.find(x => x.netuid === id);
+      return s ? json(res, 200, { simulated: d.simulated, source: d.source, subnet: s })
+               : json(res, 404, { error: `netuid ${id} not found` });
+    }
+    if (u.pathname === '/api/alerts') {
+      const d = await subnets();
+      const opts = { minHealth: clampInt(u.searchParams.get('minHealth'), 50, 0, 100),
+        minReadiness: clampInt(u.searchParams.get('minReadiness'), 0, 0, 100),
+        maxGaps: clampInt(u.searchParams.get('maxGaps'), 99, 0, 99) };
+      const alerts = alertCheck(d.subnets, opts);
+      return json(res, 200, { simulated: d.simulated, thresholds: opts, count: alerts.length, alerts });
+    }
+    if (u.pathname === '/api/export.csv' || u.pathname === '/api/export.json') {
+      const d = await subnets();
+      if (u.pathname.endsWith('.csv')) { res.writeHead(200, { 'content-type': 'text/csv',
+        'content-disposition': 'attachment; filename="subnetscope-subnets.csv"' }); return res.end(toCsv(d.subnets)); }
+      res.writeHead(200, { 'content-type': 'application/json',
+        'content-disposition': 'attachment; filename="subnetscope-subnets.json"' });
+      return res.end(JSON.stringify(d, null, 2));
+    }
     if (u.pathname === '/api/chain') return json(res, 200, await chainHead());
     if (u.pathname === '/api/epoch') {
       const tempo = clampInt(u.searchParams.get('tempo'), 360, 1, 100000);
@@ -57,6 +80,10 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/simulate' && req.method === 'POST') {
       let body = ''; for await (const c of req) body += c;
       const { stakes, weights, kappa } = JSON.parse(body || '{}');
+      if (!Array.isArray(stakes) || !Array.isArray(weights) || !weights.length ||
+          weights.some(r => !Array.isArray(r) || r.length !== weights[0].length) ||
+          stakes.length !== weights.length || [...stakes, ...weights.flat()].some(x => !Number.isFinite(x)))
+        return json(res, 400, { error: 'stakes must match weight rows; all values numeric' });
       return json(res, 200, { simulated: true, note: 'Yuma-style teaching simulator, not bit-exact on-chain algorithm',
         ...simulateIncentive({ stakes, weights, kappa: kappa ?? 0.5 }) });
     }
@@ -69,7 +96,9 @@ const server = http.createServer(async (req, res) => {
     const file = u.pathname === '/' ? 'index.html' : u.pathname.slice(1);
     const fp = path.join(__dirname, 'public', path.basename(file));
     if (fs.existsSync(fp)) {
-      res.writeHead(200, { 'content-type': fp.endsWith('.js') ? 'text/javascript' : 'text/html' });
+      const mime = fp.endsWith('.js') ? 'text/javascript' : fp.endsWith('.png') ? 'image/png'
+        : fp.endsWith('.svg') ? 'image/svg+xml' : fp.endsWith('.css') ? 'text/css' : 'text/html';
+      res.writeHead(200, { 'content-type': mime, 'cache-control': 'no-cache' });
       return res.end(fs.readFileSync(fp));
     }
     json(res, 404, { error: 'not found' });

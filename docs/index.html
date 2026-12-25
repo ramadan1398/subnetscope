@@ -1,0 +1,197 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SubnetScope — Bittensor subnet health + incentive testing</title>
+<meta name="description" content="Live health scores for all Bittensor subnets, epoch countdown, deregistration risk and a Yuma-style incentive simulator. Zero dependencies, no API key, no wallet.">
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#0b1020;color:#e8ecf8}
+header{padding:20px 24px;background:#121a33}h1{margin:0;font-size:26px}.sub{color:#9fb0d8;margin-top:4px}
+main{padding:20px 24px;max-width:1100px;margin:auto}
+.card{background:#151f3d;border:1px solid #26325c;border-radius:12px;padding:16px;margin:14px 0}
+input,button,textarea,select{background:#0b1020;color:#e8ecf8;border:1px solid #33427a;border-radius:8px;padding:8px}
+button{cursor:pointer;background:#2b4acb;border-color:#2b4acb}button.ghost{background:#1d2a52}
+button:hover{filter:brightness(1.15)}label{margin-right:10px}
+.stats{display:flex;gap:10px;flex-wrap:wrap}.stat{background:#1d2a52;border-radius:10px;padding:10px 14px;min-width:110px}
+.stat b{font-size:20px;display:block}.stat span{color:#9fb0d8;font-size:12px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px;min-width:640px}
+td,th{padding:6px 8px;border-bottom:1px solid #26325c;text-align:left}
+tbody tr{cursor:pointer}tbody tr:hover{background:#1a2650}
+.grade{font-weight:700}.A{color:#4ade80}.B{color:#a3e635}.C{color:#facc15}.D{color:#fb923c}.F{color:#f87171}
+.badge{background:#1d2a52;border-radius:20px;padding:2px 10px;font-size:12px}
+small{color:#9fb0d8}textarea{width:100%;height:90px;font-family:monospace}
+.bar{height:8px;background:#26325c;border-radius:4px;overflow:hidden;min-width:120px}
+.bar i{display:block;height:100%;background:#2dd4bf}
+.part{display:grid;grid-template-columns:170px 60px 1fr 1.4fr;gap:8px;align-items:center;padding:4px 0;font-size:13px}
+.err{color:#f87171}.empty{padding:18px;text-align:center;color:#9fb0d8}
+#detail{display:none}#detail.open{display:block}
+a{color:#7dd3fc}footer{padding:16px 24px;color:#9fb0d8;font-size:13px;max-width:1100px;margin:auto}
+@media(max-width:640px){main{padding:12px}.part{grid-template-columns:120px 50px 1fr}.part small{display:none}h1{font-size:21px}}
+</style></head><body>
+<header><h1>🔭 SubnetScope</h1>
+<div class="sub">Bittensor subnet health dashboard + miner/validator incentive testing helper · Track 2 Developer Tools</div>
+<div id="chain" class="sub">loading chain head…</div></header>
+<main>
+<section class="card"><h2>Live subnet health</h2>
+<p><small id="src">loading…</small></p>
+<div class="stats" id="stats"></div>
+<div class="toolbar">
+<input id="q" placeholder="Search subnet name or netuid…" size="28" aria-label="Search">
+<select id="gradef" aria-label="Grade filter"><option value="">All grades</option><option>A</option><option>B</option><option>C</option><option>D</option><option>F</option></select>
+<select id="sort" aria-label="Sort"><option value="health">Sort: health</option><option value="netuid">Sort: netuid</option><option value="neurons">Sort: neurons</option><option value="readiness">Sort: readiness</option></select>
+<button class="ghost" id="csv">Export CSV</button><button class="ghost" id="json">Export JSON</button>
+</div>
+<div class="tablewrap"><table><thead><tr><th>Netuid</th><th>Name</th><th>Health</th><th>Neurons</th><th>Tempo</th><th>Readiness</th><th>Status</th></tr></thead>
+<tbody id="rows"><tr><td colspan="7" class="empty">Loading live subnet data…</td></tr></tbody></table></div>
+<p><small>Click a row for the full health-score breakdown. Showing top 60 matches.</small></p></section>
+
+<section class="card" id="detail"><h2 id="dtitle">Subnet detail</h2><div id="dbody"></div></section>
+
+<section class="card"><h2>Alert thresholds</h2>
+<p><small>Flag active subnets breaching your thresholds — the same check runs in the CLI (<code>node cli.js alerts</code>, exit 1 on breach) for CI gating.</small></p>
+<label>Min health <input id="amin" type="number" value="50" min="0" max="100" size="4"></label>
+<label>Min readiness <input id="aready" type="number" value="0" min="0" max="100" size="4"></label>
+<label>Max registry gaps <input id="agaps" type="number" value="99" min="0" max="99" size="4"></label>
+<button id="alertbtn">Check alerts</button>
+<div id="alertout" style="margin-top:10px"></div></section>
+
+<section class="card"><h2>Incentive mechanism simulator <span class="badge">simulated</span></h2>
+<p><small>Yuma-style teaching simulator: stake-weighted kappa consensus, clipped weights → miner incentive + validator dividends. Edit stakes/weights (rows = validators, columns = miners) and run.</small></p>
+<label>Validator stakes <input id="stakes" value="500,300,200" size="24"></label>
+<label>kappa <input id="kappa" value="0.5" size="5"></label>
+<textarea id="weights">0.6,0.3,0.1
+0.5,0.4,0.1
+0.1,0.2,0.7</textarea>
+<button id="run">Simulate</button><div id="simout" style="margin-top:10px"></div></section>
+
+<section class="card"><h2>Epoch &amp; deregistration risk</h2>
+<label>Tempo <input id="tempo" value="360" size="6"></label>
+<button id="epochbtn">Epoch countdown (live block)</button> <span id="epochout"></span>
+<p><label>Incentive rank <input id="rank" value="240" size="5"></label>
+<label>Participants <input id="parts" value="256" size="5"></label>
+<label>Immunity blocks <input id="imm" value="0" size="6"></label>
+<button id="riskbtn">Dereg risk</button> <span id="riskout"></span></p></section>
+</main>
+<footer>Real data: <code>api.metagraph.sh</code> registry + public finney RPC (read-only, no key, no wallet).
+Health score is a transparent derived rubric; the incentive simulator is a labelled teaching model, not bit-exact on-chain Yuma.
+Open source (MIT): <a href="https://github.com/ramadan1398/subnetscope">github.com/ramadan1398/subnetscope</a> · <code>node server.js</code> or <code>node cli.js list</code></footer>
+<script>
+// Pure core mirrored from lib/health.js (unit-tested there) so this page also
+// works as a static live demo with no server: it calls the same public APIs
+// directly from the browser when /api/* is unavailable.
+const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
+function healthScore(s){const parts=[];const add=(name,score,weight,detail)=>parts.push({name,score:Math.round(clamp(score,0,100)),weight,detail});
+add('Participants',s.participant_count>=256?100:(s.participant_count||0)/2.56,25,`${s.participant_count??'?'} neurons registered`);
+add('Integration readiness',s.integration_readiness??0,25,`registry readiness ${s.integration_readiness??'?'}/100`);
+add('Surface coverage',s.surface_count?clamp(s.surface_count*2,0,100):0,15,`${s.surface_count??0} public surfaces, ${s.probed_surface_count??0} probed`);
+add('Curation',s.curation_level==='maintainer-reviewed'?100:s.curation_level==='community'?60:30,15,`curation: ${s.curation_level??'unknown'}`);
+const gaps=s.gap_count??0;add('Registry gaps',100-gaps*20,10,`${gaps} known registry gap(s)`);
+add('Docs & repo',(s.docs_url?50:0)+(s.source_repo?50:0),10,[s.docs_url&&'docs',s.source_repo&&'source repo'].filter(Boolean).join(' + ')||'none listed');
+const total=parts.reduce((a,p)=>a+p.score*p.weight,0)/100;
+return{total:Math.round(total),grade:total>=80?'A':total>=65?'B':total>=50?'C':total>=35?'D':'F',parts};}
+function simulateIncentive({stakes,weights,kappa=0.5}){const V=stakes.length,M=weights[0].length,totalStake=stakes.reduce((a,b)=>a+b,0);
+if(!V||!M||totalStake<=0)throw new Error('need validators, miners, positive stake');
+const consensus=[],incentiveRaw=new Array(M).fill(0);
+for(let m=0;m<M;m++){const pairs=stakes.map((s,v)=>[weights[v][m],s]).sort((a,b)=>a[0]-b[0]);let acc=0,c=pairs[pairs.length-1][0];
+for(const[w,s]of pairs){acc+=s/totalStake;if(acc>=kappa){c=w;break;}}consensus.push(c);
+for(let v=0;v<V;v++)incentiveRaw[m]+=(stakes[v]/totalStake)*Math.min(weights[v][m],c);}
+const sum=incentiveRaw.reduce((a,b)=>a+b,0),incentive=incentiveRaw.map(x=>sum>0?x/sum:0);
+const dividendsRaw=stakes.map((s,v)=>{let agree=0;for(let m=0;m<M;m++)agree+=Math.min(weights[v][m],consensus[m])*incentive[m];return(s/totalStake)*agree;});
+const dSum=dividendsRaw.reduce((a,b)=>a+b,0),dividends=dividendsRaw.map(x=>dSum>0?x/dSum:0);
+return{consensus,incentive,dividends};}
+function deregRisk({incentiveRank,participants,maxParticipants=256,immunityBlocksLeft=0}){
+if(immunityBlocksLeft>0)return{level:'immune',detail:`${immunityBlocksLeft} immunity blocks left`};
+if(participants<maxParticipants)return{level:'low',detail:'subnet not full, no pruning pressure'};
+const pct=incentiveRank/participants;
+if(pct>0.9)return{level:'high',detail:'bottom 10% incentive on a full subnet'};
+if(pct>0.75)return{level:'medium',detail:'bottom quartile incentive on a full subnet'};
+return{level:'low',detail:'incentive rank safely above pruning zone'};}
+const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const RPC='https://bittensor-finney.api.onfinality.io/public';
+async function chainHead(){try{const r=await fetch('/api/chain');if(r.ok)return r.json();}catch(e){}
+const post=async(method,params)=>(await(await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})).json()).result;
+const hash=await post('chain_getFinalizedHead',[]);const hdr=await post('chain_getHeader',[hash]);
+return{hash,block:parseInt(hdr.number,16),source:'finney public RPC (OnFinality), read-only'};}
+let ALL=[],BLOCK=null;
+async function load(){
+try{const c=await chainHead();BLOCK=c.block;
+document.getElementById('chain').textContent=`⛓ finney finalized block ${c.block.toLocaleString()} · ${c.source}`;}
+catch(e){document.getElementById('chain').innerHTML='<span class="err">chain head unavailable: '+esc(e.message)+'</span>';}
+try{let d;try{const r=await fetch('/api/subnets');if(!r.ok)throw 0;d=await r.json();}
+catch(e){const r=await fetch('https://api.metagraph.sh/api/v1/subnets?limit=200');const j=await r.json();
+const list=(j.data.subnets||[]).map(s=>({...s,health:healthScore(s)}));
+d={simulated:false,source:'api.metagraph.sh (live registry, direct from browser)',generated_at:j.data.generated_at,count:list.length,subnets:list};}
+ALL=d.subnets;
+document.getElementById('src').textContent=`${d.count} subnets · source: ${d.source}${d.generated_at?' · generated '+d.generated_at:''}${d.simulated?' · SIMULATED FALLBACK':''}`;
+const avg=Math.round(ALL.reduce((a,s)=>a+s.health.total,0)/ALL.length);
+const grades={};ALL.forEach(s=>grades[s.health.grade]=(grades[s.health.grade]||0)+1);
+document.getElementById('stats').innerHTML=
+`<div class="stat"><b>${ALL.length}</b><span>subnets</span></div>
+<div class="stat"><b>${avg}</b><span>average health</span></div>
+<div class="stat"><b class="A">${grades.A||0}</b><span>grade A</span></div>
+<div class="stat"><b class="F">${(grades.D||0)+(grades.F||0)}</b><span>grade D/F</span></div>
+<div class="stat"><b>${BLOCK?BLOCK.toLocaleString():'—'}</b><span>finalized block</span></div>`;
+render();}
+catch(e){document.getElementById('rows').innerHTML='<tr><td colspan="7" class="empty err">Could not load subnet data: '+esc(e.message)+' — check connection and reload.</td></tr>';
+document.getElementById('src').textContent='data unavailable';}}
+function render(){const q=document.getElementById('q').value.trim().toLowerCase();
+const gf=document.getElementById('gradef').value,sort=document.getElementById('sort').value;
+const key={health:s=>-s.health.total,netuid:s=>s.netuid,neurons:s=>-(s.participant_count||0),readiness:s=>-(s.integration_readiness||0)}[sort];
+const rows=ALL.filter(s=>(!q||String(s.netuid)===q||(s.name||'').toLowerCase().includes(q))&&(!gf||s.health.grade===gf))
+.sort((a,b)=>key(a)-key(b)).slice(0,60);
+document.getElementById('rows').innerHTML=rows.length?rows.map(s=>`<tr data-netuid="${s.netuid}" tabindex="0"><td>${s.netuid}</td>
+<td>${esc(s.name)}<br><small>${esc((s.description||'').slice(0,70))}</small></td>
+<td class="grade ${s.health.grade}">${s.health.total} ${s.health.grade}</td>
+<td>${s.participant_count??'?'}</td><td>${s.tempo??'?'}</td><td>${s.integration_readiness??'?'}</td><td>${esc(s.status)}</td></tr>`).join('')
+:'<tr><td colspan="7" class="empty">No subnets match — try clearing search or grade filter.</td></tr>';
+document.querySelectorAll('#rows tr[data-netuid]').forEach(tr=>{const open=()=>detail(Number(tr.dataset.netuid));
+tr.onclick=open;tr.onkeydown=e=>{if(e.key==='Enter')open();};});}
+function detail(netuid){const s=ALL.find(x=>x.netuid===netuid);if(!s)return;
+const d=document.getElementById('detail');d.classList.add('open');
+document.getElementById('dtitle').innerHTML=`sn${s.netuid} ${esc(s.name)} — <span class="grade ${s.health.grade}">${s.health.total} ${s.health.grade}</span>`;
+document.getElementById('dbody').innerHTML=
+`<p><small>${esc(s.description||'No description in registry.')}</small></p>
+<p>${s.participant_count??'?'} neurons · tempo ${s.tempo??'?'} · readiness ${s.integration_readiness??'?'} · status ${esc(s.status)} · curation ${esc(s.curation_level)}
+${s.docs_url?` · <a href="${esc(s.docs_url)}" target="_blank" rel="noopener">docs</a>`:''}
+${s.source_repo?` · <a href="${esc(s.source_repo)}" target="_blank" rel="noopener">source repo</a>`:''}</p>`+
+s.health.parts.map(p=>`<div class="part"><span>${esc(p.name)}</span><span>${p.score}/100 ×${p.weight}%</span>
+<span class="bar"><i style="width:${p.score}%"></i></span><small>${esc(p.detail)}</small></div>`).join('');
+d.scrollIntoView({behavior:'smooth',block:'nearest'});}
+const download=(name,text,type)=>{const a=document.createElement('a');
+a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href);};
+document.getElementById('csv').onclick=()=>{const cell=v=>{const t=String(v??'');return/[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t;};
+download('subnetscope-subnets.csv',['netuid,name,health,grade,participants,tempo,readiness,status',
+...ALL.map(s=>[s.netuid,s.name,s.health.total,s.health.grade,s.participant_count,s.tempo,s.integration_readiness,s.status].map(cell).join(','))].join('\n'),'text/csv');};
+document.getElementById('json').onclick=()=>download('subnetscope-subnets.json',JSON.stringify(ALL,null,2),'application/json');
+['q','gradef','sort'].forEach(id=>document.getElementById(id).oninput=render);
+document.getElementById('alertbtn').onclick=()=>{const minH=Number(amin.value),minR=Number(aready.value),maxG=Number(agaps.value);
+const alerts=ALL.filter(s=>!s.status||s.status==='active').map(s=>{const reasons=[];
+if(s.health.total<minH)reasons.push(`health ${s.health.total} < ${minH}`);
+if((s.integration_readiness??0)<minR)reasons.push(`readiness ${s.integration_readiness??'?'} < ${minR}`);
+if((s.gap_count??0)>maxG)reasons.push(`${s.gap_count} registry gaps > ${maxG}`);
+return{s,reasons};}).filter(x=>x.reasons.length).sort((a,b)=>a.s.health.total-b.s.health.total);
+document.getElementById('alertout').innerHTML=alerts.length
+?`<p><b>${alerts.length}</b> active subnet(s) breaching thresholds:</p>`+alerts.slice(0,20).map(({s,reasons})=>
+`<div>⚠ sn${s.netuid} ${esc(s.name)} — ${esc(reasons.join('; '))}</div>`).join('')
+:'<p>✅ No active subnets breaching those thresholds.</p>';};
+document.getElementById('run').onclick=()=>{const out=document.getElementById('simout');
+try{const stakes=document.getElementById('stakes').value.split(',').map(Number);
+const weights=document.getElementById('weights').value.trim().split('\n').map(r=>r.split(',').map(Number));
+const kappa=Number(document.getElementById('kappa').value);
+if(stakes.length!==weights.length||weights.some(r=>r.length!==weights[0].length)||[...stakes,...weights.flat(),kappa].some(x=>!Number.isFinite(x)))
+throw new Error('stakes must match weight rows; all values numeric');
+const r=simulateIncentive({stakes,weights,kappa});
+const bars=(label,vals)=>`<p><b>${label}</b></p>`+vals.map((x,i)=>
+`<div class="part"><span>${label==='Miner incentive'?'miner':'validator'} ${i}</span><span>${(x*100).toFixed(1)}%</span>
+<span class="bar"><i style="width:${Math.round(x*100)}%"></i></span><small></small></div>`).join('');
+out.innerHTML=`<p>consensus per miner: ${r.consensus.map(x=>x.toFixed(3)).join(' · ')}</p>`+bars('Miner incentive',r.incentive)+bars('Validator dividends',r.dividends);}
+catch(e){out.innerHTML='<span class="err">'+esc(e.message)+'</span>';}};
+document.getElementById('epochbtn').onclick=async()=>{const out=document.getElementById('epochout');out.textContent='…';
+try{if(!BLOCK)BLOCK=(await chainHead()).block;const tempo=Math.max(1,Number(document.getElementById('tempo').value)||360);
+const into=BLOCK%tempo,until=tempo-into;
+out.textContent=`block ${BLOCK.toLocaleString()}: ${until} blocks (~${Math.round(until*12/60)} min) to next epoch`;}
+catch(e){out.innerHTML='<span class="err">'+esc(e.message)+'</span>';}};
+document.getElementById('riskbtn').onclick=()=>{const r=deregRisk({incentiveRank:Number(rank.value)||1,
+participants:Number(parts.value)||256,immunityBlocksLeft:Number(imm.value)||0});
+document.getElementById('riskout').textContent=r.level+' — '+r.detail;};
+load();
+</script></body></html>

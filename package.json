@@ -1,1 +1,16 @@
-{"name":"subnetscope","version":"0.1.0","description":"Bittensor subnet health dashboard + miner/validator incentive testing helper","main":"server.js","scripts":{"start":"node server.js","test":"node --test"},"license":"MIT"}
+{
+  "name": "subnetscope",
+  "version": "0.2.0",
+  "description": "Bittensor subnet health dashboard + miner/validator incentive testing helper",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "cli": "node cli.js",
+    "build-demo": "mkdir -p docs && cp public/index.html docs/index.html && cp logo.png docs/logo.png"
+  },
+  "license": "MIT",
+  "bin": {
+    "subnetscope": "cli.js"
+  }
+}
